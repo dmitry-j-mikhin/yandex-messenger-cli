@@ -110,6 +110,55 @@ def private_chat_id(partner_guid, me=None):
     return None
 
 
+# --- люди и групповые чаты -----------------------------------------------------
+
+def find_users(query, limit=10):
+    """
+    Люди по имени: [(guid, display_name), ...]. Это `search` с `new_chat: true` - так ищет мастер
+    создания чата веб-клиента. Без `new_chat` (как в поиске по переписке) людей организации, с кем ещё
+    не было чата, сервер не отдаёт, а `get_suggest` по имени вообще пуст.
+    """
+    data = call("search", {"query": query, "limit": limit, "entities": ["users"], "new_chat": True}) or {}
+    out = []
+    for item in (data.get("users") or {}).get("items") or []:
+        u = item.get("data") or item
+        if u.get("guid"):
+            out.append((u["guid"], u.get("display_name") or u.get("public_name") or ""))
+    return out
+
+
+def create_chat(name, member_guids, description="", public=False):
+    """
+    Новый групповой чат (не канал) с участниками member_guids; создатель входит в него сам и
+    становится админом. Параметры - как у мастера создания группы веб-клиента (ui.chunk.js:
+    `{name, description, permissions:{users}, channel, is_public}`). Registry-мутация -> CSRF.
+    Отдаёт (chat, errors): chat - сам чат (`chat_id`, `version`, `members`, `roles`, ...), errors -
+    участники, которых добавить не удалось (чат при этом всё равно создан). Проверено живьём:
+    сервер отдаёт чат прямо в `data`; обёртку `{chat, errors}`, которую ждёт маппер веб-клиента,
+    тоже принимаем. НЕ повторять при сбое вслепую: каждый успешный вызов - новый чат.
+    """
+    data = call("create_chat", {
+        "name": name,
+        "description": description,
+        "permissions": {"users": list(member_guids)},
+        "channel": False,
+        "is_public": bool(public),
+    }, csrf=True) or {}
+    if "chat" in data:
+        return data.get("chat") or {}, data.get("errors") or []
+    return data, data.get("errors") or []
+
+
+def leave_chat(chat_id, version=None):
+    """
+    Выйти из группового чата (`leave`). Нужна версия чата: не передана - берётся из
+    `get_chats_info`. Сам чат остаётся у других участников.
+    """
+    if version is None:
+        version = (chat_info(chat_id) or {}).get("version", 0)
+    return call("leave", {"chat_id": chat_id, "version": version}, csrf=True)
+
+
 # --- треды -------------------------------------------------------------------
 
 def join_thread(thread_id, cookie=None):
@@ -274,6 +323,24 @@ if __name__ == "__main__":
         dest = sys.argv[3] if len(sys.argv) > 3 else "."
         path, n = download_attachment(sys.argv[2], dest)
         print(f"скачано {n} байт -> {path}")
+    elif sys.argv[1] == "--find":
+        for guid, name in find_users(" ".join(sys.argv[2:])):
+            print(guid, name)
+    elif sys.argv[1] == "--create-chat":
+        # --create-chat "<название>" <guid> [<guid> ...] [--description "<текст>"]
+        args = sys.argv[2:]
+        desc = ""
+        if "--description" in args:
+            i = args.index("--description")
+            desc = args[i + 1]
+            args = args[:i] + args[i + 2:]
+        chat, errors = create_chat(args[0], args[1:], description=desc)
+        print("chat_id:", chat.get("chat_id"))
+        print("members:", " ".join(chat.get("members") or []))
+        if errors:
+            print("errors:", json.dumps(errors, ensure_ascii=False))
+    elif sys.argv[1] == "--leave":
+        print(json.dumps(leave_chat(sys.argv[2]), ensure_ascii=False)[:300])
     else:
         guid = sys.argv[1]
         print("user:", json.dumps(user_info(guid), ensure_ascii=False, indent=1))
