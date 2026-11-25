@@ -127,15 +127,45 @@ def find_users(query, limit=10):
     return out
 
 
-def create_chat(name, member_guids, description="", public=False):
+def my_org_ids():
+    """Организации, где я сотрудник (`employees_info` моего пользователя): [(id, название), ...]."""
+    u = user_info(my_guid()) or {}
+    return [(e.get("organization_id"), e.get("organization_name") or "")
+            for e in u.get("employees_info") or [] if e.get("organization_id")]
+
+
+def set_chat_organization(chat_id, org_id):
+    """
+    Перенести групповой чат в организацию (`update_chat_organizations {chat, organization_id}` -
+    так веб-клиент переносит чат из «Внешних чатов»). Отдаёт чат; у него `organization_ids`.
+    Чат уже в организации - сервер отвечает 422 «chat is already in organization»; это не ошибка,
+    отдаём чат как есть.
+    """
+    try:
+        data = call("update_chat_organizations", {"chat": chat_id, "organization_id": int(org_id)}, csrf=True) or {}
+    except RuntimeError as e:
+        if "already in organization" not in str(e):
+            raise
+        return chat_info(chat_id) or {}
+    return data.get("chat") or data
+
+
+def create_chat(name, member_guids, description="", public=False, org_id=None):
     """
     Новый групповой чат (не канал) с участниками member_guids; создатель входит в него сам и
     становится админом. Параметры - как у мастера создания группы веб-клиента (ui.chunk.js:
     `{name, description, permissions:{users}, channel, is_public}`). Registry-мутация -> CSRF.
-    Отдаёт (chat, errors): chat - сам чат (`chat_id`, `version`, `members`, `roles`, ...), errors -
-    участники, которых добавить не удалось (чат при этом всё равно создан). Проверено живьём:
-    сервер отдаёт чат прямо в `data`; обёртку `{chat, errors}`, которую ждёт маппер веб-клиента,
-    тоже принимаем. НЕ повторять при сбое вслепую: каждый успешный вызов - новый чат.
+
+    Чат без организации попадает во «Внешние чаты» (веб-клиент рисует там предупреждение не делиться
+    конфиденциальным). org_id - сразу перенести его в организацию (set_chat_organization). Сам
+    веб-клиент вместо этого шлёт в рабочем пространстве заголовок X-Ya-Organization-Id; здесь взят
+    проверенный перенос.
+
+    Отдаёт (chat, errors): chat - сам чат (`chat_id`, `version`, `members`, `roles`,
+    `organization_ids`), errors - участники, которых добавить не удалось (чат при этом всё равно
+    создан). Проверено живьём: сервер отдаёт чат прямо в `data`; обёртку `{chat, errors}`, которую
+    ждёт маппер веб-клиента, тоже принимаем. НЕ повторять при сбое вслепую: каждый успешный вызов -
+    новый чат.
     """
     data = call("create_chat", {
         "name": name,
@@ -144,9 +174,11 @@ def create_chat(name, member_guids, description="", public=False):
         "channel": False,
         "is_public": bool(public),
     }, csrf=True) or {}
-    if "chat" in data:
-        return data.get("chat") or {}, data.get("errors") or []
-    return data, data.get("errors") or []
+    chat, errors = (data.get("chat") or {}, data.get("errors") or []) if "chat" in data \
+        else (data, data.get("errors") or [])
+    if org_id and chat.get("chat_id"):
+        chat = set_chat_organization(chat["chat_id"], org_id) or chat
+    return chat, errors
 
 
 def leave_chat(chat_id, version=None):
@@ -327,18 +359,41 @@ if __name__ == "__main__":
         for guid, name in find_users(" ".join(sys.argv[2:])):
             print(guid, name)
     elif sys.argv[1] == "--create-chat":
-        # --create-chat "<название>" <guid> [<guid> ...] [--description "<текст>"]
+        # --create-chat "<название>" <guid> [<guid> ...] [--description "<текст>"] [--org <id> | --external]
         args = sys.argv[2:]
-        desc = ""
-        if "--description" in args:
-            i = args.index("--description")
-            desc = args[i + 1]
-            args = args[:i] + args[i + 2:]
-        chat, errors = create_chat(args[0], args[1:], description=desc)
+        opts = {}
+        for key in ("--description", "--org"):
+            if key in args:
+                i = args.index(key)
+                opts[key] = args[i + 1]
+                args = args[:i] + args[i + 2:]
+        external = "--external" in args
+        args = [a for a in args if a != "--external"]
+        org = None
+        if not external:
+            if "--org" in opts:
+                org = int(opts["--org"])
+            else:
+                orgs = my_org_ids()
+                if len(orgs) != 1:
+                    sys.exit(f"организаций {len(orgs)}: {orgs} - укажи --org <id> или --external")
+                org = orgs[0][0]
+        chat, errors = create_chat(args[0], args[1:], description=opts.get("--description", ""), org_id=org)
         print("chat_id:", chat.get("chat_id"))
         print("members:", " ".join(chat.get("members") or []))
+        print("organization_ids:", chat.get("organization_ids") or "нет (внешний чат)")
         if errors:
             print("errors:", json.dumps(errors, ensure_ascii=False))
+    elif sys.argv[1] == "--to-org":
+        # --to-org <chatId> [<org_id>]: по умолчанию - моя организация, если она одна
+        org = sys.argv[3] if len(sys.argv) > 3 else None
+        if org is None:
+            orgs = my_org_ids()
+            if len(orgs) != 1:
+                sys.exit(f"организаций {len(orgs)}: {orgs} - укажи <org_id>")
+            org = orgs[0][0]
+        chat = set_chat_organization(sys.argv[2], org)
+        print("organization_ids:", chat.get("organization_ids"))
     elif sys.argv[1] == "--leave":
         print(json.dumps(leave_chat(sys.argv[2]), ensure_ascii=False)[:300])
     else:

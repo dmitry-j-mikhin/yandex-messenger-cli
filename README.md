@@ -60,9 +60,10 @@ python3 yamb_send.py <partnerGuid|chatId> --delete <timestamp>
 python3 yamb_api.py <partnerGuid>
 python3 yamb_api.py --download <file_id> [куда]
 
-# люди по имени (guid для чатов); групповой чат: создать, выйти
+# люди по имени (guid для чатов); групповой чат: создать, перенести в организацию, выйти
 python3 yamb_api.py --find <имя>
-python3 yamb_api.py --create-chat "<название>" <guid> [<guid> ...] [--description "<текст>"]
+python3 yamb_api.py --create-chat "<название>" <guid> [<guid> ...] [--description "<текст>"] [--org <id> | --external]
+python3 yamb_api.py --to-org <chatId> [<org_id>]
 python3 yamb_api.py --leave <chatId>
 ```
 
@@ -163,6 +164,13 @@ UTF-8 JSON. Конец заголовка ищется разбором длин
   (мастер группы в `ui.chunk.js`) и отдаёт сам чат прямо в `data` (`chat_id`, `version`,
   `members`, `roles`), а не обёртку `{chat, errors}`, которую ждёт маппер веб-клиента. Создатель
   становится админом. Каждый успешный вызов - новый чат, повторять вслепую нельзя.
+- **Без организации групповой чат попадает во «Внешние чаты»** (веб-клиент рисует там
+  предупреждение не делиться конфиденциальным). Веб-клиент в рабочем пространстве шлёт заголовок
+  `X-Ya-Organization-Id`; здесь после создания вызывается `update_chat_organizations
+  {chat, organization_id}` (так веб-клиент переносит готовый чат), у чата появляется
+  `organization_ids`. `--create-chat` по умолчанию берёт мою организацию из `employees_info`, если
+  она одна (`--org <id>` - явно, `--external` - оставить внешним). Повторный перенос - 422
+  «chat is already in organization», клиент считает это успехом.
 - **Выход из чата - `leave` с `{chat_id, version}`**: ответ `{version, rights:[], role:null}`,
   дальше `get_chats_info` отдаёт чат без участников и прав.
 
