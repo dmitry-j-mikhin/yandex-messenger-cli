@@ -258,7 +258,7 @@ def send_file(partner_or_chatid, path, as_file=False, dry_run=False):
 
 
 USAGE = """usage:
-  yamb_send.py <partnerGuid|chatId> <текст> [reply_to_timestamp] [--dry-run]
+  yamb_send.py <partnerGuid|chatId> <текст> [reply_to_timestamp [--quote <фрагмент>]] [--dry-run]
   yamb_send.py <partnerGuid|chatId> --file <путь> [--as-file] [--dry-run]
   yamb_send.py <partnerGuid|chatId> --edit <timestamp> <новый текст> [--dry-run]
   yamb_send.py <partnerGuid|chatId> --delete <timestamp> [--dry-run]"""
@@ -268,7 +268,19 @@ if __name__ == "__main__":
     flags = {"--dry-run", "--as-file"}
     dry = "--dry-run" in sys.argv
     as_file = "--as-file" in sys.argv
-    args = [a for a in sys.argv[1:] if a not in flags]
+    argv = sys.argv[1:]
+    # --quote <фрагмент>: ответ на выделенный кусок сообщения reply_to_timestamp, а не на него целиком
+    # (в Plain.ForwardedMessageStyles[0].Quote; веб-клиент так же отвечает на выделение)
+    quote = None
+    if "--quote" in argv:
+        i = argv.index("--quote")
+        if i + 1 >= len(argv):
+            print(USAGE); sys.exit(2)
+        quote = argv[i + 1]
+        del argv[i:i + 2]
+        if len(quote) > 200:
+            print("--quote: длиннее 200 символов, уйдут первые 200", file=sys.stderr)
+    args = [a for a in argv if a not in flags]
     if len(args) < 2:
         print(USAGE); sys.exit(2)
 
@@ -289,7 +301,9 @@ if __name__ == "__main__":
     else:
         action = "отправлено"
         reply_to = args[2] if len(args) > 2 else None
-        chat_id, resp = send_text(target, mode, reply_to=reply_to, dry_run=dry)
+        if quote is not None and reply_to is None:
+            print("--quote - только вместе с reply_to_timestamp"); sys.exit(2)
+        chat_id, resp = send_text(target, mode, reply_to=reply_to, quote=quote, dry_run=dry)
 
     print(f"ChatId: {chat_id}")
     if not resp:

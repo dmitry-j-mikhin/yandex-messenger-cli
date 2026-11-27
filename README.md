@@ -52,6 +52,8 @@ python3 yamb_read.py --thread <thread_id> [limit]
 
 # отправка, ответ с цитатой, файл, правка, удаление
 python3 yamb_send.py <partnerGuid|chatId> "<текст>" [reply_to_timestamp]
+# ответ на выделенный кусок сообщения (до 200 символов), как при выделении в веб-клиенте
+python3 yamb_send.py <partnerGuid|chatId> "<текст>" <reply_to_timestamp> --quote "<фрагмент>"
 python3 yamb_send.py <partnerGuid|chatId> --file <путь> [--as-file]
 python3 yamb_send.py <partnerGuid|chatId> --edit <timestamp> "<новый текст>"
 python3 yamb_send.py <partnerGuid|chatId> --delete <timestamp>
