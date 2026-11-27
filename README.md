@@ -43,8 +43,12 @@ $ python3 yamb_config.py --init --container 7
 ## Использование
 
 ```bash
-# история
-python3 yamb_read.py <partnerGuid|chatId> [limit]
+# история; --ts - метка сообщения в мкс в начале строки (для reply_to_timestamp)
+python3 yamb_read.py <partnerGuid|chatId> [limit] [--ts]
+
+# ждать нового входящего в любом из чатов: напечатать новые с метками и выйти (0), таймаут - код 3;
+# в state.json - последняя увиденная метка по каждому чату (при первом запуске старое не считается новым)
+python3 yamb_read.py --wait <state.json> <partnerGuid|chatId>... [-i секунд] [-t часов]
 
 # тред: по родителю или по готовому thread_id
 python3 yamb_read.py --thread <parentChatId|guid> <parent_timestamp> [limit]

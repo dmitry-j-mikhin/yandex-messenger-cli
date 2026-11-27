@@ -412,8 +412,9 @@ def attachments(sm):
         add("gallery_image", item.get("Image"))
     return refs
 
-def print_message(m, indent=""):
-    """Печать одного сообщения: текст/надгробие + вложения + цитаты ответов."""
+def print_message(m, indent="", show_ts=False):
+    """Печать одного сообщения: текст/надгробие + вложения + цитаты ответов.
+    show_ts - в начале строки метка в мкс (её ждёт yamb_send.py как reply_to_timestamp)."""
     ts, frm, text, sm = extract(m)
     who = "Я" if frm == my_guid() else (frm or "?")
     atts = attachments(sm)
@@ -426,7 +427,8 @@ def print_message(m, indent=""):
         body = repr(text)
     # LastEditTimestamp есть и у удалённых (удаление — та же правка), поэтому не у них
     edited = sm.get("ServerMessageInfo", {}).get("LastEditTimestamp") and body != "<удалено>"
-    print(f"{indent}[{fmt_ts(ts)}] {who}: {body}{' (изменено)' if edited else ''}")
+    mark = f"{ts} " if show_ts and ts else ""
+    print(f"{indent}{mark}[{fmt_ts(ts)}] {who}: {body}{' (изменено)' if edited else ''}")
     for a in atts:
         kb = f", {a['size'] / 1024:.0f} КБ" if a.get("size") else ""
         print(f"{indent}    📎 {a['kind']}: {a.get('name') or '?'}{kb}  file_id={a['file_id']}")
@@ -453,22 +455,100 @@ def print_message(m, indent=""):
         payload = fwd.get("Payload") or {}
         quoted = (payload.get("Text") or {}).get("MessageText")
         quote = (styles[i] if i < len(styles) else {}).get("Quote")
+        fts = info.get("Timestamp")
+        fmark = f"{fts} " if show_ts and fts else ""
         if quote and quote != quoted:
-            print(f"{indent}    ↳ в ответ на цитату из [{fmt_ts(info.get('Timestamp'))}] {src}: {quote!r}")
+            print(f"{indent}    ↳ в ответ на цитату из {fmark}[{fmt_ts(fts)}] {src}: {quote!r}")
         else:
-            print(f"{indent}    ↳ в ответ на [{fmt_ts(info.get('Timestamp'))}] {src}: {quoted!r}")
+            print(f"{indent}    ↳ в ответ на {fmark}[{fmt_ts(fts)}] {src}: {quoted!r}")
         # у пересланного тело лежит прямо в Payload, а не под ClientMessage.Plain
         for a in attachments({"ClientMessage": {"Plain": payload}}):
             print(f"{indent}        📎 {a['kind']}: {a.get('name') or '?'}  file_id={a['file_id']}")
 
 
+def chat_messages(target, limit):
+    """Сообщения одной страницы истории, по возрастанию метки."""
+    _, resp = read_history(target, limit)
+    out = []
+    for ch in (resp or {}).get("Chats") or []:
+        out.extend(ch.get("Messages") or [])
+    out.sort(key=lambda m: int(extract(m)[0] or 0))
+    return out
+
+
+def wait_new(state_path, targets, interval=60, hours=6.0):
+    """Ждать нового ВХОДЯЩЕГО сообщения в любом из чатов (свои не считаются).
+
+    В state_path (JSON) - последняя увиденная метка входящего по каждому чату; чата там нет -
+    берётся текущая, старое новым не считается. Нашлось - печатает новые (с метками в мкс,
+    готовыми для reply_to_timestamp), сохраняет состояние, возвращает 0. Таймаут - 3.
+    Сбой связи - пишет в stderr и пробует на следующем круге."""
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+    me = my_guid()
+    incoming = lambda msgs: [m for m in msgs if extract(m)[1] != me]
+    for t in targets:
+        if t in state:
+            continue
+        for _ in range(10):
+            try:
+                inc = incoming(chat_messages(t, 10))
+                break
+            except Exception as e:  # связь: повторить
+                print(f"# {t}: {e!r}", file=sys.stderr)
+                time.sleep(5)
+        else:
+            raise SystemExit(f"{t}: история не читается")
+        state[t] = int(extract(inc[-1])[0]) if inc else 0
+    json.dump(state, open(state_path, "w"))
+    deadline = time.time() + hours * 3600
+    while time.time() < deadline:
+        found = False
+        for t in targets:
+            try:
+                inc = incoming(chat_messages(t, 15))
+            except Exception as e:
+                print(f"# {t}: {e!r}", file=sys.stderr)
+                continue
+            new = [m for m in inc if int(extract(m)[0] or 0) > state[t]]
+            if new:
+                found = True
+                print(f"=== {t}: новых {len(new)}")
+                for m in new:
+                    print_message(m, show_ts=True)
+                state[t] = int(extract(new[-1])[0])
+        if found:
+            json.dump(state, open(state_path, "w"))
+            return 0
+        time.sleep(interval)
+    print("# таймаут, новых нет")
+    return 3
+
+
 USAGE = """usage:
-  yamb_read.py <partnerGuid|chatId> [limit]
-  yamb_read.py --thread <parentChatId|guid> <parent_timestamp> [limit]
-  yamb_read.py --thread <thread_id> [limit]"""
+  yamb_read.py <partnerGuid|chatId> [limit] [--ts]
+  yamb_read.py --thread <parentChatId|guid> <parent_timestamp> [limit] [--ts]
+  yamb_read.py --thread <thread_id> [limit] [--ts]
+  yamb_read.py --wait <state.json> <partnerGuid|chatId>... [-i секунд] [-t часов]
+      --ts    - метка сообщения в мкс в начале строки (для yamb_send.py reply_to_timestamp)
+      --wait  - ждать нового входящего в любом из чатов, напечатать и выйти (0); таймаут - код 3"""
 
 if __name__ == "__main__":
     yamb_config.friendly_errors()
+    show_ts = "--ts" in sys.argv
+    sys.argv = [a for a in sys.argv if a != "--ts"]
+    if len(sys.argv) > 1 and sys.argv[1] == "--wait":
+        rest, interval, hours, targets = sys.argv[2:], 60, 6.0, []
+        i = 0
+        while i < len(rest):
+            if rest[i] == "-i" and i + 1 < len(rest):
+                interval = int(rest[i + 1]); i += 2
+            elif rest[i] == "-t" and i + 1 < len(rest):
+                hours = float(rest[i + 1]); i += 2
+            else:
+                targets.append(rest[i]); i += 1
+        if len(targets) < 2:
+            print(USAGE); sys.exit(2)
+        sys.exit(wait_new(targets[0], targets[1:], interval, hours))
     if len(sys.argv) > 1 and sys.argv[1] == "--thread":
         rest = sys.argv[2:]
         if not rest:
@@ -495,7 +575,7 @@ if __name__ == "__main__":
             sys.exit(0)
         print(f"\nсообщений в треде: {len(msgs)}\n")
         for m in msgs[-limit:]:
-            print_message(m)
+            print_message(m, show_ts=show_ts)
         sys.exit(0)
 
     if len(sys.argv) < 2:
@@ -518,4 +598,4 @@ if __name__ == "__main__":
         print("RAW keys:", list(resp.keys()))
         print(json.dumps(resp)[:600])
     for m in msgs[-limit:]:
-        print_message(m)
+        print_message(m, show_ts=show_ts)
