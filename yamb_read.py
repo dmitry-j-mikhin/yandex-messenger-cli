@@ -525,17 +525,26 @@ def wait_new(state_path, targets, interval=60, hours=6.0):
 
 
 USAGE = """usage:
-  yamb_read.py <partnerGuid|chatId> [limit] [--ts]
+  yamb_read.py <partnerGuid|chatId> [limit] [--ts] [--before <метка>]
   yamb_read.py --thread <parentChatId|guid> <parent_timestamp> [limit] [--ts]
   yamb_read.py --thread <thread_id> [limit] [--ts]
   yamb_read.py --wait <state.json> <partnerGuid|chatId>... [-i секунд] [-t часов]
       --ts    - метка сообщения в мкс в начале строки (для yamb_send.py reply_to_timestamp)
+      --before - страница истории строго старше метки в мкс (листать вглубь: метка самого старого
+                 сообщения прошлой страницы)
       --wait  - ждать нового входящего в любом из чатов, напечатать и выйти (0); таймаут - код 3"""
 
 if __name__ == "__main__":
     yamb_config.friendly_errors()
     show_ts = "--ts" in sys.argv
     sys.argv = [a for a in sys.argv if a != "--ts"]
+    before = None
+    if "--before" in sys.argv:
+        i = sys.argv.index("--before")
+        if i + 1 >= len(sys.argv) or not sys.argv[i + 1].isdigit():
+            print(USAGE); sys.exit(2)
+        before = int(sys.argv[i + 1])
+        del sys.argv[i:i + 2]
     if len(sys.argv) > 1 and sys.argv[1] == "--wait":
         rest, interval, hours, targets = sys.argv[2:], 60, 6.0, []
         i = 0
@@ -582,7 +591,7 @@ if __name__ == "__main__":
         print(USAGE); sys.exit(2)
     target = sys.argv[1]
     limit = int(sys.argv[2]) if len(sys.argv) > 2 else 10
-    chat_id, resp = read_history(target, limit)
+    chat_id, resp = read_history(target, limit, max_timestamp=before)
     print(f"ChatId: {chat_id}")
     if not resp:
         print("нет ответа"); sys.exit(1)
