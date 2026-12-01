@@ -61,6 +61,8 @@ python3 yamb_send.py <partnerGuid|chatId> "<текст>" [reply_to_timestamp]
 python3 yamb_send.py <partnerGuid|chatId> "<текст>" <reply_to_timestamp> --quote "<фрагмент>"
 python3 yamb_send.py <partnerGuid|chatId> --file <путь> [--as-file]
 python3 yamb_send.py <partnerGuid|chatId> --edit <timestamp> "<новый текст>"
+# правка ответа: правка пересобирает сообщение целиком, поэтому цель и цитату повторить, иначе они сотрутся
+python3 yamb_send.py <partnerGuid|chatId> --edit <timestamp> "<новый текст>" <reply_to_timestamp> [--quote "<фрагмент>"]
 python3 yamb_send.py <partnerGuid|chatId> --delete <timestamp>
 
 # кто это по guid + настоящий chat_id; скачивание вложения
@@ -126,7 +128,7 @@ UTF-8 JSON. Конец заголовка ищется разбором длин
 сообщение целиком, а сам кусок есть только в `ForwardedMessageStyles[i].Quote` (тот же индекс).
 Читалка печатает его строкой `↳ в ответ на цитату из …` — иначе несколько ответов на разные
 куски одного длинного сообщения выглядят одинаково.
-| правка | `Plain{ChatId, Timestamp, Text}` — метка цели + контент |
+| правка | `Plain{ChatId, Timestamp, Text}` — метка цели + контент; у ответа ещё `ForwardedMessageRefs`/`Styles`, иначе цитата стирается |
 | удаление | `Plain{ChatId, Timestamp}` — метка цели **без** контента |
 
 Метки времени (16 цифр, микросекунды) уходят на провод **числом**: строка на этом месте даёт

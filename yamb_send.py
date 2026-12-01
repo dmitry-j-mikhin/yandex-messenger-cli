@@ -109,15 +109,20 @@ def build_attachment(chat_id, payload_id, file_id, name, size, width=None, heigh
     return {"Plain": {"ChatId": chat_id, "PayloadId": payload_id, **body}}
 
 
-def build_edit(chat_id, timestamp, text):
+def build_edit(chat_id, timestamp, text, reply_to=None, quote=None):
     """
     Правка своего сообщения: тот же Plain с новым Text, но с Timestamp цели — это
     «переписать вот это», а не «отправить новое». Отличается от удаления только
     наличием content-поля. Правка пересобирает Plain целиком, поэтому всё, чего в ней
-    нет (упоминания, цитата ответа), у сообщения СТИРАЕТСЯ.
+    нет (упоминания, цитата ответа), у сообщения СТИРАЕТСЯ. Чтобы правленый ответ
+    остался ответом, reply_to/quote надо передать заново - как при отправке.
     """
-    return {"Plain": {"ChatId": chat_id, "Timestamp": int(timestamp),
-                      "Text": {"MessageText": text}}}
+    plain = {"ChatId": chat_id, "Timestamp": int(timestamp), "Text": {"MessageText": text}}
+    if reply_to is not None:
+        plain["ForwardedMessageRefs"] = [{"ChatId": chat_id, "Timestamp": int(reply_to)}]
+        if quote:
+            plain["ForwardedMessageStyles"] = [{"Quote": quote[:200]}]
+    return {"Plain": plain}
 
 
 def image_size(path):
@@ -233,9 +238,9 @@ def delete_message(partner_or_chatid, timestamp, dry_run=False):
     return push(chat_id, build_delete(chat_id, timestamp), dry_run=dry_run)
 
 
-def edit_message(partner_or_chatid, timestamp, text, dry_run=False):
+def edit_message(partner_or_chatid, timestamp, text, reply_to=None, quote=None, dry_run=False):
     chat_id = resolve_chat_id(partner_or_chatid)
-    return push(chat_id, build_edit(chat_id, timestamp, text), dry_run=dry_run)
+    return push(chat_id, build_edit(chat_id, timestamp, text, reply_to, quote), dry_run=dry_run)
 
 
 def send_file(partner_or_chatid, path, as_file=False, dry_run=False):
@@ -260,7 +265,7 @@ def send_file(partner_or_chatid, path, as_file=False, dry_run=False):
 USAGE = """usage:
   yamb_send.py <partnerGuid|chatId> <текст> [reply_to_timestamp [--quote <фрагмент>]] [--dry-run]
   yamb_send.py <partnerGuid|chatId> --file <путь> [--as-file] [--dry-run]
-  yamb_send.py <partnerGuid|chatId> --edit <timestamp> <новый текст> [--dry-run]
+  yamb_send.py <partnerGuid|chatId> --edit <timestamp> <новый текст> [reply_to_timestamp [--quote <фрагмент>]] [--dry-run]
   yamb_send.py <partnerGuid|chatId> --delete <timestamp> [--dry-run]"""
 
 if __name__ == "__main__":
@@ -293,8 +298,12 @@ if __name__ == "__main__":
         action = "удалено"
         chat_id, resp = delete_message(target, args[2], dry_run=dry)
     elif mode == "--edit":
+        # правка пересобирает сообщение целиком: у ответа reply_to/--quote надо повторить, иначе цитата пропадёт
         action = "исправлено"
-        chat_id, resp = edit_message(target, args[2], args[3], dry_run=dry)
+        reply_to = args[4] if len(args) > 4 else None
+        if quote is not None and reply_to is None:
+            print("--quote - только вместе с reply_to_timestamp"); sys.exit(2)
+        chat_id, resp = edit_message(target, args[2], args[3], reply_to=reply_to, quote=quote, dry_run=dry)
     elif mode == "--file":
         action = "отправлено"
         chat_id, resp = send_file(target, args[2], as_file=as_file, dry_run=dry)
